@@ -359,7 +359,7 @@ def cmd_send(cfg: Config, db: Database, notifier: Notifier) -> int:
         a for a in db.applications_since(hours=168)
         if a.get("status") == "approved" or (a.get("status") == "dry_run" and not cfg.dry_run)
     ]
-    tapped = lambda a: bool(cfg.get("sending.send_on_approve", True)) and str(a.get("decision_note") or "").startswith("Approved from Telegram")
+    tapped = lambda a: bool(cfg.get("sending.send_on_approve", True)) and str(a.get("decision_note") or "").startswith(("Approved from Telegram", "Auto-approved"))
     queue.sort(key=lambda a: (not tapped(a), -(a.get("score_snapshot") or 0)))
     for app in queue:
         if sent + already >= cap:
@@ -449,9 +449,58 @@ def apply_decision(cfg: Config, db: Database, notifier: Notifier, action: str, a
         lines.append(f"{action} #{app_id}")
 
 
+def _cmd_text(cfg: Config, db: Database, text: str) -> str | None:
+    t = (text or "").strip().lower()
+    if not t.startswith("/"):
+        return None
+    cmd = t.split()[0].split("@")[0]
+    if cmd in ("/start", "/help"):
+        return ("Send me a job advert as pasted text, a link, or a screenshot (caption /apply optional).\n"
+                "I draft it, pick only the documents the advert asks for, and send you an approval/result message.\n\n"
+                "Commands:\n/status - bot status\n/sent - recent sent applications\n/replies - answered/interview/rejection updates\n/pending - drafts waiting/approved")
+    if cmd == "/status":
+        ok, reason = inside_window(cfg)
+        counts = db.counts()
+        pending = db.conn.execute("SELECT COUNT(*) FROM applications WHERE status IN ('awaiting_approval','approved','draft')").fetchone()[0]
+        return (f"Mode: {cfg.approval_mode} (auto-send >= {cfg.get('matching.auto_send_threshold', 100)})\n"
+                f"Dry run: {cfg.dry_run} | Cap: {cfg.get('sending.daily_cap')} | Window: {ok} ({reason})\n"
+                f"Pending drafts: {pending}\nListings: {counts}")
+    if cmd == "/sent":
+        rows = db.conn.execute("SELECT a.id,a.status,a.sent_at,l.title,l.employer,l.apply_target FROM applications a JOIN listings l ON l.id=a.listing_id WHERE a.status IN ('sent','interview','rejected_by_employer','replied') ORDER BY a.id DESC LIMIT 15").fetchall()
+        if not rows: return "No sent applications yet."
+        lines = ["Recent sent applications:"]
+        for r in rows:
+            d=dict(r); when=(d.get('sent_at') or '')[:16].replace('T',' ')
+            lines.append(f"#{d['id']} {d['status']} | {d['title']} | {d['employer']} | {d.get('apply_target') or ''} | {when}")
+        return "\n".join(lines)[:3900]
+    if cmd == "/replies":
+        rows = db.conn.execute("SELECT a.id,a.status,a.reply_status,a.reply_at,a.reply_snippet,l.title,l.employer FROM applications a JOIN listings l ON l.id=a.listing_id WHERE a.reply_status IS NOT NULL AND a.reply_status != '' AND a.reply_status != 'none' ORDER BY a.id DESC LIMIT 15").fetchall()
+        if not rows: return "No replied/answered applications detected yet. (Replies are scanned from Gmail every few hours.)"
+        lines = ["Answered applications:"]
+        for r in rows:
+            d=dict(r); when=(d.get('reply_at') or '')[:16].replace('T',' '); snippet=(d.get('reply_snippet') or '').strip().replace('\n',' ')[:220]
+            lines.append(f"#{d['id']} {d.get('reply_status')} | {d['title']} | {d['employer']} | {when}\n{snippet}")
+        return "\n".join(lines)[:3900]
+    if cmd == "/pending":
+        rows = db.conn.execute("SELECT a.id,a.status,a.score_snapshot,l.title,l.employer,l.apply_target FROM applications a JOIN listings l ON l.id=a.listing_id WHERE a.status IN ('awaiting_approval','approved','draft') ORDER BY a.id DESC LIMIT 20").fetchall()
+        if not rows: return "No pending drafts."
+        lines = ["Pending drafts:"]
+        for r in rows:
+            d=dict(r); lines.append(f"#{d['id']} {d['status']} score={d.get('score_snapshot')} | {d['title']} | {d['employer']}")
+        return "\n".join(lines)[:3900]
+    return None
+
+
 def on_telegram_message(cfg: Config, db: Database, notifier: Notifier, **fields: Any) -> None:
-    """Reply to a pasted advert / link / photo from the authorised Telegram user."""
+    """Reply to bot commands or a pasted advert / link / photo from the authorised Telegram user."""
     from app import telegram_intake
+    sender_id = str(fields.get("sender_id") or "")
+    if sender_id and str(sender_id) != str(cfg.telegram_approver_id or ""):
+        return
+    cmd_reply = _cmd_text(cfg, db, str(fields.get("text") or ""))
+    if cmd_reply:
+        notifier.send("bot_command", "Bot", cmd_reply, severity="info")
+        return
     reply = telegram_intake.handle_telegram_message(cfg, db, notifier, **fields)
     if reply:
         notifier.send("intake_reply", "Telegram advert", reply, severity="info")

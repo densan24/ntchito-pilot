@@ -33,7 +33,7 @@ from app.scrapers.base import (
     detect_scam,
     parse_deadline,
 )
-from app.sender import next_slot
+from app.sender import malawi_now, next_slot
 from app.writer import Writer, load_style_samples
 
 log = logging.getLogger("jobbot.intake")
@@ -398,21 +398,32 @@ def handle_telegram_message(
         notifier.error(f"Telegram advert could not be drafted — {row['title']}", reason)
         return f"Could not draft “{row['title']}”: {exc}"
 
+    auto = cfg.approval_mode == "B" and result.score >= int(cfg.get("matching.auto_send_threshold", 100))
     app_id = db.create_application(
         listing_id=listing_id,
         subject=letter.subject,
         body_text=letter.body,
         attachments=letter.attachments,
-        status="awaiting_approval",
+        status="approved" if auto else "awaiting_approval",
         approval_mode=cfg.approval_mode,
+        decision_note="Auto-approved by score threshold" if auto else None,
         score_snapshot=result.score,
-        scheduled_for=next_slot(cfg, awaiting).isoformat(),
+        scheduled_for=malawi_now().isoformat() if auto else next_slot(cfg, awaiting).isoformat(),
         dry_run=1 if cfg.dry_run else 0,
     )
     db.set_listing(listing_id, status="queued")
     db.audit("application.drafted", "application",
              {"subject": letter.subject, "engine": letter.engine, "via": "telegram",
-              "attachments": letter.attachments, "compliance": letter.compliance_notes}, app_id)
+              "attachments": letter.attachments, "compliance": letter.compliance_notes, "auto": auto}, app_id)
+    if auto:
+        notifier.send(
+            "intake_auto",
+            f"Auto-approved from Telegram - {row['title']}",
+            f"Score {result.score} >= {cfg.get('matching.auto_send_threshold', 100)} | To: {row['apply_target']}\n"
+            f"Draft #{app_id} is approved and will be sent automatically.",
+            severity="success",
+        )
+        return f"Draft #{app_id} auto-approved (score {result.score}) - will send automatically."
     notifier.approval_request(app_id, listing, letter)
     notifier.send(
         "intake_drafted",
