@@ -16,18 +16,18 @@ llm:
 matching:
   engine: "heuristic"       # Deterministic local scoring; no AI calls or rate limits.
   score_threshold: 65       # 0-100. Below this = skipped.
-  auto_send_threshold: 100  # auto-send remains disabled while approval_mode is A
+  auto_send_threshold: 65   # auto-send when score >= this (and approval_mode is B)
   min_deadline_days: 2      # skip anything closing sooner than this
   also_accept_internships: true
 
 sending:
   channel: "gmail"       # Gmail API OAuth — supports CV and certificate attachments
-  approval_mode: "A"        # A = approve each draft on Telegram, B = auto-send high scores
+  approval_mode: "B"        # A = approve each draft on Telegram, B = auto-send high scores
   daily_cap: 5              # conservative daily cap
   timezone: "Africa/Blantyre"
   window_start: "00:00"
   window_end: "23:59"
-  send_days: ["Mon", "Tue", "Wed", "Thu", "Fri"]
+  send_days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
   min_spacing_minutes: 35   # random gap between non-immediate sends
   max_spacing_minutes: 60
   dry_run: false            # Live sending enabled after reviewing drafts and re-authorizing Gmail.
