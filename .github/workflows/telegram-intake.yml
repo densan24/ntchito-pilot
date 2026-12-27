@@ -1,0 +1,86 @@
+# Fast Telegram check: handles job links / pasted text / screenshots sent to
+# @densanjobsbot and any Approve/Reject taps. Runs every 5 minutes, no PC needed.
+name: telegram-intake
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jobbot          # never run at the same time as jobbot.yml
+  cancel-in-progress: false
+
+jobs:
+  intake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore private CV and profile
+        if: vars.PRIVATE_DOCS_REPO != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.PRIVATE_DOCS_REPO }}
+          token: ${{ secrets.DOCS_REPO_TOKEN }}
+          path: private_docs
+
+      - name: Put private documents in place
+        if: vars.PRIVATE_DOCS_REPO != ''
+        run: |
+          mkdir -p documents data
+          cp -r private_docs/documents/. documents/
+          [ -f private_docs/data/profile.json ] && cp private_docs/data/profile.json data/profile.json || true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Restore persistent SQLite state
+        uses: actions/cache@v4
+        with:
+          path: data/jobbot.db
+          key: jobbot-data-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            jobbot-data-${{ github.ref_name }}-
+
+      - name: Write Gmail credentials from secrets
+        env:
+          GMAIL_CLIENT_SECRET_JSON: ${{ secrets.GMAIL_CLIENT_SECRET }}
+          GMAIL_TOKEN_JSON: ${{ secrets.GMAIL_TOKEN }}
+        run: |
+          mkdir -p credentials
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          for env_name, path in [
+              ("GMAIL_CLIENT_SECRET_JSON", "credentials/client_secret.json"),
+              ("GMAIL_TOKEN_JSON", "credentials/token.json"),
+          ]:
+              value = os.environ.get(env_name, "").strip()
+              if value:
+                  Path(path).write_text(value, encoding="utf-8")
+          PY
+          chmod 600 credentials/*.json 2>/dev/null || true
+
+      - name: Handle Telegram messages and approvals
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_APPROVER_ID: ${{ secrets.TELEGRAM_APPROVER_ID }}
+          GMAIL_ADDRESS: ${{ vars.GMAIL_ADDRESS || 'danielmikwala@gmail.com' }}
+          GMAIL_ALLOWED_SENDER: ${{ vars.GMAIL_ADDRESS || 'danielmikwala@gmail.com' }}
+          JOBBOT_FORCE_DRY_RUN: ${{ vars.JOBBOT_FORCE_DRY_RUN || '0' }}
+        run: |
+          python -m app.main intake --intake-seconds 25
+          python -m app.main send
