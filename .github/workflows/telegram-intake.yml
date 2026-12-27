@@ -54,6 +54,45 @@ jobs:
           restore-keys: |
             jobbot-data-${{ github.ref_name }}-
 
+      - name: Seed previously sent applications (avoid duplicate emails)
+        if: vars.PRIVATE_DOCS_REPO != ''
+        run: |
+          python - <<'PY'
+          import json, sqlite3
+          from pathlib import Path
+          from app.database import Database
+          db = Database("data/jobbot.db")
+          db.conn.close()
+          seed = Path("private_docs/data/known_sent.json")
+          if not seed.exists():
+              raise SystemExit(0)
+          con = sqlite3.connect("data/jobbot.db")
+          now = "2026-12-27T00:00:00"
+          for r in json.loads(seed.read_text(encoding="utf-8")):
+              fp = r.get("fingerprint")
+              if not fp:
+                  continue
+              row = con.execute("select id from listings where fingerprint=?", (fp,)).fetchone()
+              if not row:
+                  ts = r.get("sent_at") or now
+                  con.execute(
+                      "insert into listings(fingerprint, source_key, url, title, employer, location, status, first_seen_at, last_seen_at) values(?,?,?,?,?,?,?,?,?)",
+                      (fp, "seed", r.get("url") or "", r.get("title") or "", r.get("employer") or "Unknown employer", r.get("location") or "Malawi", "applied", ts, ts),
+                  )
+                  lid = con.execute("select id from listings where fingerprint=?", (fp,)).fetchone()[0]
+              else:
+                  lid = row[0]
+                  con.execute("update listings set status='applied' where id=?", (lid,))
+              if con.execute("select 1 from applications where listing_id=? and status in ('sent','interview')", (lid,)).fetchone():
+                  continue
+              con.execute(
+                  "insert into applications(listing_id, subject, body_text, attachments, status, approval_mode, sent_at, gmail_message_id, dry_run, reply_status, reply_snippet, reply_at, decision_note, created_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (lid, r.get("subject") or "", "", "[]", r.get("status") or "sent", "B", r.get("sent_at"), r.get("gmail_message_id"), 0, r.get("reply_status"), r.get("reply_snippet"), r.get("reply_at"), "Seeded from PC sent history", now),
+              )
+          con.commit()
+          con.close()
+          print("Seeded sent history checked")
+          PY
       - name: Write Gmail credentials from secrets
         env:
           GMAIL_CLIENT_SECRET_JSON: ${{ secrets.GMAIL_CLIENT_SECRET }}
