@@ -1,0 +1,184 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Ntchito Pilot — configuration
+# Everything you might want to change lives here. No secrets in this file.
+# Secrets go in .env (see .env.example).
+# ─────────────────────────────────────────────────────────────────────────────
+
+profile:
+  documents_dir: "documents"          # folder holding your CV, certificates, letters
+  profile_json: "data/profile.json"   # parsed CV — generated once, reused forever
+  cv_pdf: "documents/cv/Daniel_Mikwala_CV.pdf"   # REQUIRED. Sender refuses without it.
+
+llm:
+  provider: "none"          # No external AI, no API quota, no cooldown. Cover letters come from app/local_writer.py.
+  model: "gemini-3.8-flash" # Ignored while provider is "none"; set provider back to "gemini" only if you want AI again.
+
+matching:
+  engine: "heuristic"       # Deterministic local scoring; no AI calls or rate limits.
+  score_threshold: 65       # 0-100. Below this = skipped.
+  auto_send_threshold: 100  # auto-send remains disabled while approval_mode is A
+  min_deadline_days: 2      # skip anything closing sooner than this
+  also_accept_internships: true
+
+sending:
+  channel: "gmail"       # Gmail API OAuth — supports CV and certificate attachments
+  approval_mode: "A"        # A = approve each draft on Telegram, B = auto-send high scores
+  daily_cap: 5              # conservative daily cap
+  timezone: "Africa/Blantyre"
+  window_start: "00:00"
+  window_end: "23:59"
+  send_days: ["Mon", "Tue", "Wed", "Thu", "Fri"]
+  min_spacing_minutes: 35   # random gap between non-immediate sends
+  max_spacing_minutes: 60
+  dry_run: false            # Live sending enabled after reviewing drafts and re-authorizing Gmail.
+  send_on_approve: true     # tap Approve in Telegram -> email goes out right away (inside the send window)
+  approved_gap_seconds: 15  # pause between emails when you approve several at once
+  # Only the CV is attached by default. Every other document is attached only
+  # when the job advert explicitly asks for it (see app/attachments.py).
+  always_attach:
+    - "documents/cv/Daniel_Mikwala_CV.pdf"
+scheduling:
+  scrape_every_hours: 2
+  reply_check_every_hours: 3
+  daily_summary_time: "17:30"
+
+notifications:
+  telegram: true
+  notify_on_error: true
+  notify_on_scam: true
+  notify_on_whatsapp_job: true
+  notify_on_form_job: true
+  notify_on_interview: true
+
+sources:
+  jobsearchmalawi:
+    enabled: true 
+    method: "wp_rest"
+    endpoint: "https://jobsearchmalawi.com/wp-json/wp/v2/job-listings"
+    per_page: 25
+    max_pages: 2
+    request_delay_ms: 2500
+    # VERIFIED 2026-11: robots.txt = "User-agent: * / Disallow:" (everything allowed),
+    # sitemap_index.xml published, WordPress + WP Job Manager, REST meta exposes
+    # _job_location, _company_name, _application. _job_expires is NOT public.
+  ntchito:
+    enabled: true 
+    method: "wp_rest"
+    endpoint: "https://ntchito.com/wp-json/wp/v2/job-listings"
+    per_page: 25
+    max_pages: 2
+    request_delay_ms: 2500
+    # VERIFIED 2026-11: robots.txt blocks only WooCommerce paths and /wp-admin/.
+    # meta._company_name is frequently EMPTY here -> fall back to page metadata,
+    # otherwise store "Unknown employer" and let the matcher treat it cautiously.
+  careersmw:
+    enabled: true
+    method: "wp_singular_plus_digest"
+    endpoint: "https://careersmw.com/wp-json/wp/v2/job_listing"
+    per_page: 10
+    request_delay_ms: 2500
+    # VERIFIED 2026-11-23: robots.txt allows all but /wp-admin. WordPress, but the
+    # job route is SINGULAR /wp-json/wp/v2/job_listing (plural 404s). Post meta is
+    # empty and content is the advert image only — employer/location come from the
+    # daily "New Jobs" digest posts' Job|Employer|Location tables (74 rows, 23 Nov 2026).
+  careeradmw:
+    enabled: true
+    method: "html_jsonld"
+    endpoint: "https://careeradmw.com/jobs"
+    per_page: 8
+    detail_cap: 6
+    request_delay_ms: 1000
+    # VERIFIED 2026-11-23: custom CodeIgniter app (no wp-json). robots.txt allows
+    # /jobs, blocks /api and /admin. Reads schema.org JSON-LD: ItemList on /jobs,
+    # JobPosting (with real validThrough deadline) on detail pages, max 6/run.
+  onlinejobmw:
+    enabled: true
+    list_urls: ["https://onlinejobmw.com/job-vacancies/", "https://onlinejobmw.com/job-vacancies/page/{page}/"]
+    max_pages: 2
+    detail_cap: 15
+    request_delay_ms: 2500
+    # Adverts there are mostly poster IMAGES: only title/employer/location/expiry can be read, no email, so these go to
+    # "manual action" (a Telegram note with the link). The site runs a bot check; if it triggers, the source is skipped.
+  mvungi:
+    enabled: true
+    list_urls: ["https://mvungi.com/jobs_list.php?page={page}"]
+    max_pages: 3
+    detail_cap: 25
+    request_delay_ms: 2500
+    # VERIFIED 2026-11-26: full advert text, deadline and apply email on detail pages. Zambia/South Africa jobs on the
+    # same site are dropped automatically (Malawian places only).
+  profdir:
+    enabled: true
+    list_urls: ["https://mw.profdir.com/jobs"]
+    max_pages: 1
+    detail_cap: 12
+    request_delay_ms: 3000
+    # UNVERIFIED: the site refused the build environment (bot detection). If it also refuses you, it is skipped
+    # quietly (one note a week). Nothing is done to get around a block.
+  alljobspo:
+    enabled: true
+    list_urls: ["https://jobsinmalawi.alljobspo.com/"]
+    max_pages: 1
+    detail_cap: 12
+    request_delay_ms: 3000
+    # UNVERIFIED: same as profdir.
+  reliefweb:
+    enabled: true
+    per_page: 40
+    request_delay_ms: 1500
+    # Official API. Needs a free approved appname from https://apidoc.reliefweb.int -> add RELIEFWEB_APPNAME=... to .env.
+    # Without it this source is skipped quietly. (The ReliefWeb website itself blocks bots; the API is the allowed route.)
+  unjobs:
+    enabled: false
+    # NOT scraped: unjobs.org's robots.txt forbids automated access. ReliefWeb (above) carries most of the same posts.
+  linkedin_email:
+    enabled: true
+    method: "gmail"
+    query: "from:(jobalerts-noreply@linkedin.com OR jobs-noreply@linkedin.com OR jobs-listings@linkedin.com) newer_than:3d"
+    max_messages: 20
+    # NOT SCRAPED. LinkedIn is read only through your own Gmail alert emails.
+    # NOT VERIFIED from the build sandbox: it needs your OAuth token. Alert email
+    # HTML changes over time, so treat the parser as best-effort and watch the log.
+
+safety:
+  never_apply_terms:
+    - "driver"
+    - "security guard"
+    - "sales representative"
+    - "sales agent"
+    - "field sales"
+    - "teacher"
+    - "lecturer"
+    - "nurse"
+    - "clinical officer"
+    - "electrician"
+    - "mechanic"
+    - "plumber"
+    - "chef"
+    - "waiter"
+    - "cleaner"
+    - "mason"
+    - "carpenter"
+  scam_patterns:
+    - "application fee"
+    - "registration fee"
+    - "processing fee"
+    - "pay .* to secure"
+    - "bank account details"
+    - "pin code"
+    - "reply with your (id number|national id)"
+    - "earn (usd|mwk) ?\\d{3,}"
+    - "work from home and earn"
+  suspicious_free_mail_domains: ["gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "aol.com"]
+  block_send_without_cv: true
+  # A cover letter PDF is drafted and attached only when the advert asks for one.
+  block_send_without_cover_letter: false
+
+http:
+  user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36 NtchitoPilot/1.0 (personal job search)"
+  timeout_seconds: 25
+  retries: 3
+  backoff_base_seconds: 2
+
+database:
+  path: "data/jobbot.db"      # SQLite. Simple, free, no server.

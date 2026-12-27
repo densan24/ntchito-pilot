@@ -1,0 +1,17 @@
+requests>=2.32
+beautifulsoup4>=4.12
+PyYAML>=6.0
+python-dotenv>=1.0
+tenacity>=9.0
+google-api-python-client>=2.140
+google-auth>=2.32
+google-auth-oauthlib>=1.2
+google-auth-httplib2>=0.2
+python-docx>=1.1
+pypdf>=4.3
+# Playwright is NOT required. Both boards expose the WordPress REST API, so plain
+# HTTP is enough. Only install it if a source ever becomes JS-rendered:
+#   pip install playwright && playwright install chromium
+reportlab>=4.0
+Pillow>=10.0
+rapidocr-onnxruntime>=1.2        # local offline OCR for job adverts sent as Telegram photos

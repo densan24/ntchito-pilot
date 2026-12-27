@@ -1,0 +1,21 @@
+﻿services:
+  jobbot:
+    build: .
+    container_name: ntchito-pilot
+    restart: unless-stopped
+    init: true
+    env_file:
+      - .env
+    environment:
+      TZ: Africa/Blantyre
+      # Leave this as 0 for real sending (config.yaml controls dry_run). Set to 1 to force dry-run.
+      JOBBOT_FORCE_DRY_RUN: ${JOBBOT_FORCE_DRY_RUN:-0}
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./.env:/app/.env:ro
+      - ./data:/app/data
+      - ./documents:/app/documents:ro
+      - ./credentials:/app/credentials
+      - ./logs:/app/logs
+      - ./outbox:/app/outbox
+    command: ["python", "-m", "app.main", "autopilot"]
