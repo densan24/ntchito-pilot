@@ -90,8 +90,18 @@ class HttpClient:
             parser = RobotFileParser()
             parser.set_url(urljoin(url, "/robots.txt"))
             try:
-                parser.read()
-            except Exception as exc:  # robots.txt unreadable -> be conservative, proceed once
+                # Fetch with the same honest User-Agent we use for the job pages.
+                # RobotFileParser.read() uses Python-urllib, which many sites 403,
+                # producing a false "disallowed" for every URL on the host.
+                self._throttle()
+                res = self.session.get(parser.url, timeout=min(self.timeout, 15))
+                if res.status_code == 200:
+                    parser.parse(res.text.splitlines())
+                elif res.status_code in (401, 403):
+                    parser.disallow_all = True
+                else:
+                    parser.allow_all = True
+            except requests.RequestException as exc:  # network failure -> proceed politely
                 log.warning("robots.txt unreadable for %s (%s); proceeding politely", host, exc)
                 parser.allow_all = True  # type: ignore[attr-defined]
             self._robots[host] = parser
