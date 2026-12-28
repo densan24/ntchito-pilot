@@ -7,6 +7,7 @@ you never lose a message silently.
 from __future__ import annotations
 
 import logging
+import re
 import time
 import html
 from typing import Any, Callable
@@ -31,6 +32,7 @@ class Notifier:
         self.enabled = bool(self.token and self.chat_id and cfg.get("notifications.telegram", True))
         self._auth_failed = False
         self._poll_failures = 0
+        self._last_error = ""
         if not self.enabled:
             log.warning("Telegram not configured — notifications will be stored locally only")
 
@@ -68,12 +70,15 @@ class Notifier:
                     time.sleep(retry_after)
                     continue
                 if res.status_code >= 400:
+                    self._last_error = self._safe_error(res.text[:400])
                     log.warning("Telegram %s returned HTTP %s: %s", method, res.status_code,
                                 self._safe_error(res.text[:180]))
                     return None
+                self._last_error = ""
                 return res.json()
             except requests.RequestException as exc:
                 detail = self._safe_error(str(exc))
+                self._last_error = detail
                 if attempt + 1 < attempts:
                     log.debug("Telegram %s failed (attempt %d): %s", method, attempt + 1, detail)
                 else:
@@ -85,9 +90,10 @@ class Notifier:
              action_url: str | None = None, action_label: str | None = None,
              buttons: list[list[dict[str, str]]] | None = None) -> bool:
         icon = {"error": "🔴", "warning": "🟠", "action": "🟡", "success": "🟢"}.get(severity, "🔵")
-        text = f"{icon} <b>{title}</b>\n\n{body}"
+        safe_title = html.escape(str(title), quote=False)
+        text = f"{icon} <b>{safe_title}</b>\n\n{body}"
         if action_url and action_label:
-            text += f'\n\n<a href="{action_url}">{action_label}</a>'
+            text += f'\n\n<a href="{html.escape(str(action_url), quote=True)}">{html.escape(str(action_label), quote=False)}</a>'
         text += f"\n\n<i>{time.strftime('%a %H:%M')} Malawi time</i>"
 
         payload: dict[str, Any] = {
@@ -99,6 +105,19 @@ class Notifier:
         if buttons:
             payload["reply_markup"] = {"inline_keyboard": buttons}
         result = self._call("sendMessage", payload, timeout=12, attempts=2)
+        if not (result and result.get("ok")) and "can't parse entities" in self._last_error.lower():
+            # Raw email snippets often contain <address@example.com>, which Telegram
+            # treats as an invalid HTML tag. Fall back to safe plain text so the
+            # alert is never lost.
+            stripped = re.sub(r"</?(?:b|i|pre|a)(?:\s[^>]*)?>", "", str(body))
+            plain = f"{icon} {safe_title}\n\n{html.escape(stripped, quote=False)}"
+            if action_url and action_label:
+                plain += f"\n\n{action_label}: {action_url}"
+            plain += f"\n\n{time.strftime('%a %H:%M')} Malawi time"
+            fallback = {"chat_id": self.chat_id, "text": plain, "disable_web_page_preview": True}
+            if buttons:
+                fallback["reply_markup"] = {"inline_keyboard": buttons}
+            result = self._call("sendMessage", fallback, timeout=12, attempts=1)
         delivered = bool(result and result.get("ok"))
         self.db.add_notification(kind=kind, title=title, body=body, severity=severity,
                                  action_url=action_url, delivered=delivered)
@@ -146,7 +165,8 @@ class Notifier:
 
     def interview(self, listing: dict[str, Any], snippet: str) -> bool:
         return self.send("interview", f"INTERVIEW INVITE — {listing.get('employer')}",
-                         f"{listing.get('title')}\n\n{snippet}", severity="success",
+                         f"{html.escape(str(listing.get('title')), quote=False)}\n\n{html.escape(str(snippet), quote=False)}",
+                         severity="success",
                          action_url=str(listing.get("url")), action_label="Open the listing")
 
     def approval_request(self, application_id: int, listing: dict[str, Any], letter: Any) -> bool:
