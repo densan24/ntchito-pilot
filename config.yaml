@@ -55,8 +55,8 @@ sources:
     enabled: true 
     method: "wp_rest"
     endpoint: "https://jobsearchmalawi.com/wp-json/wp/v2/job-listings"
-    per_page: 25
-    max_pages: 2
+    per_page: 100
+    max_pages: 3
     request_delay_ms: 2500
     # VERIFIED 2026-11: robots.txt = "User-agent: * / Disallow:" (everything allowed),
     # sitemap_index.xml published, WordPress + WP Job Manager, REST meta exposes
@@ -65,8 +65,8 @@ sources:
     enabled: true 
     method: "wp_rest"
     endpoint: "https://ntchito.com/wp-json/wp/v2/job-listings"
-    per_page: 25
-    max_pages: 2
+    per_page: 100
+    max_pages: 3
     request_delay_ms: 2500
     # VERIFIED 2026-11: robots.txt blocks only WooCommerce paths and /wp-admin/.
     # meta._company_name is frequently EMPTY here -> fall back to page metadata,
@@ -75,7 +75,7 @@ sources:
     enabled: true
     method: "wp_singular_plus_digest"
     endpoint: "https://careersmw.com/wp-json/wp/v2/job_listing"
-    per_page: 10
+    per_page: 30
     request_delay_ms: 2500
     # VERIFIED 2026-11-23: robots.txt allows all but /wp-admin. WordPress, but the
     # job route is SINGULAR /wp-json/wp/v2/job_listing (plural 404s). Post meta is
@@ -85,8 +85,8 @@ sources:
     enabled: true
     method: "html_jsonld"
     endpoint: "https://careeradmw.com/jobs"
-    per_page: 8
-    detail_cap: 6
+    per_page: 20
+    detail_cap: 12
     request_delay_ms: 1000
     # VERIFIED 2026-11-23: custom CodeIgniter app (no wp-json). robots.txt allows
     # /jobs, blocks /api and /admin. Reads schema.org JSON-LD: ItemList on /jobs,
@@ -94,16 +94,16 @@ sources:
   onlinejobmw:
     enabled: true
     list_urls: ["https://onlinejobmw.com/job-vacancies/", "https://onlinejobmw.com/job-vacancies/page/{page}/"]
-    max_pages: 2
-    detail_cap: 15
+    max_pages: 4
+    detail_cap: 25
     request_delay_ms: 2500
     # Adverts there are mostly poster IMAGES: only title/employer/location/expiry can be read, no email, so these go to
     # "manual action" (a Telegram note with the link). The site runs a bot check; if it triggers, the source is skipped.
   mvungi:
     enabled: true
     list_urls: ["https://mvungi.com/jobs_list.php?page={page}"]
-    max_pages: 3
-    detail_cap: 25
+    max_pages: 5
+    detail_cap: 40
     request_delay_ms: 2500
     # VERIFIED 2026-11-26: full advert text, deadline and apply email on detail pages. Zambia/South Africa jobs on the
     # same site are dropped automatically (Malawian places only).
@@ -124,7 +124,7 @@ sources:
     # UNVERIFIED: same as profdir.
   reliefweb:
     enabled: true
-    per_page: 40
+    per_page: 100
     request_delay_ms: 1500
     # Official API. Needs a free approved appname from https://apidoc.reliefweb.int -> add RELIEFWEB_APPNAME=... to .env.
     # Without it this source is skipped quietly. (The ReliefWeb website itself blocks bots; the API is the allowed route.)
@@ -134,8 +134,8 @@ sources:
   linkedin_email:
     enabled: true
     method: "gmail"
-    query: "from:(jobalerts-noreply@linkedin.com OR jobs-noreply@linkedin.com OR jobs-listings@linkedin.com) newer_than:3d"
-    max_messages: 20
+    query: "from:(jobalerts-noreply@linkedin.com OR jobs-noreply@linkedin.com OR jobs-listings@linkedin.com) newer_than:7d"
+    max_messages: 50
     # NOT SCRAPED. LinkedIn is read only through your own Gmail alert emails.
     # NOT VERIFIED from the build sandbox: it needs your OAuth token. Alert email
     # HTML changes over time, so treat the parser as best-effort and watch the log.
